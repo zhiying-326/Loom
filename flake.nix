@@ -26,6 +26,15 @@
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
           };
+
+          # 全静态 musl 二进制：不依赖目标机的 nix store / glibc，
+          # 拷到任意 x86_64 Linux（含任意 live ISO）即可运行。
+          loom-static = pkgs.pkgsStatic.rustPlatform.buildRustPackage {
+            pname = "loom-static";
+            version = "0.1.0";
+            src = ./.;
+            cargoLock.lockFile = ./Cargo.lock;
+          };
         }
       );
 
