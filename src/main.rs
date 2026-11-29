@@ -3,10 +3,13 @@ mod backend;
 mod ui;
 
 use std::io::{self, Stdout};
+use std::path::PathBuf;
+use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::crossterm::event::{self};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -17,11 +20,46 @@ use crate::app::App;
 type Tui = Terminal<CrosstermBackend<Stdout>>;
 
 fn main() -> Result<()> {
+    let backend = backend_path_from_args()?;
+    // Load disks before entering the TUI so any backend stderr lands on the
+    // normal screen, not the alternate screen.
+    let app = App::new(backend);
     let mut terminal = init_terminal().context("failed to initialize terminal")?;
-    let result = run(&mut terminal);
+    let result = run(&mut terminal, app);
     // Always restore the terminal, even if the app errored.
     restore_terminal(&mut terminal).ok();
     result
+}
+
+/// Backend location: --backend PATH > $LOOM_BACKEND > ~/nixos-config/installer/backend.sh.
+fn backend_path_from_args() -> Result<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    let mut backend = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--backend" => {
+                backend = Some(PathBuf::from(
+                    args.next().context("--backend needs a path")?,
+                ));
+            }
+            "-h" | "--help" => {
+                println!("loom — weave your system (ratatui installer frontend)");
+                println!("usage: loom [--backend PATH]");
+                println!("  --backend PATH  backend executable (default: $LOOM_BACKEND or");
+                println!("                  ~/nixos-config/installer/backend.sh)");
+                std::process::exit(0);
+            }
+            other => bail!("unknown argument: {other} (see --help)"),
+        }
+    }
+    if let Some(b) = backend {
+        return Ok(b);
+    }
+    if let Ok(b) = std::env::var("LOOM_BACKEND") {
+        return Ok(PathBuf::from(b));
+    }
+    let home = std::env::var("HOME").context("HOME not set; pass --backend")?;
+    Ok(PathBuf::from(home).join("nixos-config/installer/backend.sh"))
 }
 
 fn init_terminal() -> Result<Tui> {
@@ -46,11 +84,33 @@ fn restore_terminal(terminal: &mut Tui) -> Result<()> {
     Ok(())
 }
 
-fn run(terminal: &mut Tui) -> Result<()> {
-    let mut app = App::new();
-    while !app.should_quit {
+fn run(terminal: &mut Tui, mut app: App) -> Result<()> {
+    loop {
         terminal.draw(|frame| ui::draw(frame, &app))?;
-        app.handle_events()?;
+
+        // Install handoff: leave the TUI, let the backend own the real terminal
+        // (its output scrolls normally), then re-enter the TUI for the result.
+        if let Some(req) = app.install_request.take() {
+            restore_terminal(terminal)?;
+            let ok = match backend::install(&app.backend, &req.config, &req.passwords) {
+                Ok(status) => status.success(),
+                Err(e) => {
+                    eprintln!("install error: {e:#}");
+                    false
+                }
+            };
+            *terminal = init_terminal()?;
+            app.finish_install(ok);
+            continue;
+        }
+
+        if event::poll(Duration::from_millis(250))? {
+            let ev = event::read()?;
+            app.handle_event(ev)?;
+        }
+        if app.should_quit {
+            break;
+        }
     }
     Ok(())
 }
