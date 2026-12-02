@@ -1,5 +1,11 @@
 # Loom
 
+> **已归档（2026-12-02）**：Loom 已并入
+> [nixos-config](https://github.com/zhiying-326/nixos-config) 的
+> [`installer/loom/`](https://github.com/zhiying-326/nixos-config/tree/main/installer/loom)
+> （subtree 合并，完整 git 历史保留）。本仓库只读归档，后续开发请在
+> monorepo 进行。
+
 > weave your system —— 把磁盘、配置、密钥……编织成一台可用的系统。
 
 Loom 是 [nixos-config](https://github.com/zhiying-326/nixos-config) 安装器的
